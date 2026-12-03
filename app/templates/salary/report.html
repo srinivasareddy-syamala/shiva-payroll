@@ -7,6 +7,7 @@
     <a href="{{ url_for('salary.run') }}" class="border border-slate-300 bg-white rounded-lg px-3 py-2">Salary run</a>
     <a href="{{ url_for('salary.register') }}" class="border border-slate-300 bg-white rounded-lg px-3 py-2">Monthly register</a>
     <a href="{{ url_for('salary.report_excel', **request.args) }}" class="bg-emerald-600 text-white rounded-lg px-3 py-2">⬇ Excel</a>
+    <a href="{{ url_for('salary.report_pdf', **request.args) }}" class="bg-red-600 hover:bg-red-700 text-white rounded-lg px-3 py-2">⬇ PDF</a>
   </div>
 </div>
 

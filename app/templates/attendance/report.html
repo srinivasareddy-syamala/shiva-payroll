@@ -7,6 +7,7 @@
     <a href="{{ url_for('attendance.daily') }}" class="border border-slate-300 bg-white rounded-lg px-3 py-2">Daily</a>
     <a href="{{ url_for('attendance.monthly') }}" class="border border-slate-300 bg-white rounded-lg px-3 py-2">Monthly grid</a>
     <a href="{{ url_for('attendance.report_excel', **request.args) }}" class="bg-emerald-600 text-white rounded-lg px-3 py-2">⬇ Excel</a>
+    <a href="{{ url_for('attendance.report_pdf', **request.args) }}" class="bg-red-600 hover:bg-red-700 text-white rounded-lg px-3 py-2">⬇ PDF</a>
   </div>
 </div>
 

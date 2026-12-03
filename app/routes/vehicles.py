@@ -356,6 +356,56 @@ def expenses():
                            pending_total=pending_total, drivers=_drivers(), users=users)
 
 
+@bp.route("/expenses.pdf")
+@login_required
+def expenses_pdf():
+    from ..models import User
+    from ..report_pdf import build_report_pdf, money as m, pdf_response, report_meta
+    q, rng, label = _expense_query()
+    items = q.all()
+    a = request.args
+    approved = [e for e in items if e.status == "Approved"]
+    by_cat = {c: sum((e.amount for e in approved if e.category == c), Decimal(0)) for c in EXPENSE_CATEGORIES}
+    pend = sum((e.amount for e in items if e.status == "Pending"), Decimal(0))
+    flt = []
+    if _int(a.get("vehicle")):
+        v = db.session.get(Vehicle, _int(a.get("vehicle"))); flt.append(f"Vehicle: {v.number if v else ''}")
+    for key, lbl in (("category", "Type"), ("status", "Status"), ("mode", "Payment")):
+        if a.get(key):
+            flt.append(f"{lbl}: {a.get(key)}")
+    if _int(a.get("driver")):
+        d = db.session.get(Employee, _int(a.get("driver"))); flt.append(f"Driver: {d.name if d else ''}")
+    if _int(a.get("user")):
+        u = db.session.get(User, _int(a.get("user"))); flt.append(f"Entered by: {u.username if u else ''}")
+    if a.get("q", "").strip():
+        flt.append(f"Search: {a.get('q').strip()}")
+
+    def details(e):
+        bits = []
+        if e.category == "Diesel" and e.litres:
+            bits.append(f"{e.litres.normalize():f} L @ ₹{e.rate_per_litre}")
+        if e.birds:
+            bits.append(f"{e.birds} birds" + (f", {e.labourers} workers" if e.labourers else ""))
+        if e.odometer:
+            bits.append(f"{e.odometer} km")
+        for x in (e.vendor, e.bill_no and f"Bill {e.bill_no}", e.description):
+            if x:
+                bits.append(x)
+        return " · ".join(bits)
+    rows = [[e.date.strftime("%d %b %Y"), e.vehicle.number, e.category, details(e), e.payment_mode or "",
+             e.driver.name if e.driver else "", e.status, m(e.amount)] for e in items]
+    tiles = [(c, m(by_cat[c]), None, False) for c in EXPENSE_CATEGORIES]
+    tiles += [("Approved total", m(sum(by_cat.values(), Decimal(0))), f"{len(approved)} entries", True),
+              ("Pending", m(pend), "waiting for approval", False)]
+    pdf = build_report_pdf(**report_meta(), title="Vehicle expenses", period=label, filters=flt, tiles=tiles,
+        notes=["Totals count approved expenses only."],
+        sections=[{"heading": "Expenses", "headers": ["Date", "Vehicle", "Type", "Details", "Paid by", "Driver",
+                   "Status", "Amount"], "widths": [10, 11, 8, 37, 7, 11, 8, 9], "right": {7}, "rows": rows,
+                   "total": ["", "", "", "", "", "", "Approved", m(sum(by_cat.values(), Decimal(0)))] if rows else None,
+                   "empty": "No expenses for this filter."}])
+    return pdf_response(pdf, f"vehicle_expenses_{rng['start']}_{rng['end']}.pdf")
+
+
 @bp.route("/expenses.xlsx")
 @login_required
 def expenses_excel():

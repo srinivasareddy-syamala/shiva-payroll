@@ -13,6 +13,7 @@
       <button class="bg-blue-700 text-white rounded-lg px-4 py-2 font-semibold">Apply</button>
     </form>
     <a href="{{ url_for('salary.register_excel', month=month_value) }}" class="bg-green-600 text-white rounded-lg px-3 py-2 text-sm">⬇ Excel</a>
+    <a href="{{ url_for('salary.register_pdf', **dict(request.args, month=month_value)) }}" class="bg-red-600 hover:bg-red-700 text-white rounded-lg px-3 py-2 text-sm">⬇ PDF</a>
     <button onclick="window.print()" class="border border-slate-300 bg-white rounded-lg px-3 py-2 text-sm">Print</button>
     <a href="{{ url_for('salary.report') }}" class="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm">📊 Date-range report</a>
   </div>

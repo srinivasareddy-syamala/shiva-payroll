@@ -146,6 +146,36 @@ def report():
                            emp_type=emp_type, q=q, show=show)
 
 
+@bp.route("/report.pdf")
+@login_required
+def report_pdf():
+    from ..report_pdf import build_report_pdf, money as m, pdf_response, report_meta
+    from ..utils import days as fmt_days, parse_range
+    rng = parse_range(request.args)
+    emp_type, q, show = request.args.get("type", ""), request.args.get("q", "").strip(), request.args.get("show", "all")
+    allrows, ndays = _report_rows(rng, emp_type, q)
+    rows = allrows
+    if show == "worked":
+        rows = [r for r in rows if r["worked"]]
+    elif show == "not_worked":
+        rows = [r for r in rows if not r["worked"]]
+    worked = sum(1 for r in allrows if r["worked"])
+    drivers = sum(1 for r in allrows if r["worked"] and r["emp"].emp_type == "Driver")
+    tot_paid = sum(r["paid"] for r in allrows); tot_da = sum(r["da"] for r in allrows); tot_ot = sum(r["ot"] for r in allrows)
+    flt = [f for f in (emp_type and f"Type: {emp_type}", q and f"Name: {q}",
+                       {"worked": "Only who worked", "not_worked": "Only who did not work"}.get(show)) if f]
+    data = [[r["emp"].name, r["emp"].emp_type, r["P"], r["H"], r["A"], r["L"], fmt_days(r["paid"]),
+             r["unmarked"] or "", fmt_days(r["ot"]) if r["ot"] else "", m(r["da"]) if r["da"] else ""] for r in rows]
+    pdf = build_report_pdf(**report_meta(), title="Attendance report", period=rng["label"], filters=flt,
+        tiles=[("Employees worked", f"{worked} / {len(allrows)}", f"{drivers} drivers · {worked - drivers} workers", True),
+               ("Total paid days", fmt_days(tot_paid), f"{ndays} day{'s' if ndays != 1 else ''} in range", False),
+               ("DA given", m(tot_da), None, False), ("Overtime", f"{fmt_days(tot_ot)} h", None, False)],
+        sections=[{"heading": "Employees", "headers": ["Employee", "Type", "Present", "Half", "Absent", "Leave",
+                   "Paid days", "Not marked", "OT hrs", "DA"], "widths": [24, 9, 8, 7, 8, 7, 9, 10, 8, 10],
+                   "right": {2, 3, 4, 5, 6, 7, 8, 9}, "rows": data, "empty": "No employees match."}])
+    return pdf_response(pdf, f"attendance_{rng['start']}_{rng['end']}.pdf")
+
+
 @bp.route("/report.xlsx")
 @login_required
 def report_excel():

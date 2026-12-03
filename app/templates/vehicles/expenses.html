@@ -7,6 +7,7 @@
     <a href="{{ url_for('vehicles.expense_new') }}" class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-4 py-2 text-sm font-semibold">+ Add expense</a>
     {% if true %}
     <a href="{{ url_for('vehicles.expenses_excel', **args) }}" class="bg-emerald-600 text-white rounded-lg px-3 py-2 text-sm">⬇ Excel</a>
+    <a href="{{ url_for('vehicles.expenses_pdf', **args) }}" class="bg-red-600 hover:bg-red-700 text-white rounded-lg px-3 py-2 text-sm">⬇ PDF</a>
     {% endif %}
   </div>
 </div>

@@ -145,13 +145,11 @@ def _month_payments(year, month):
         .order_by(Employee.emp_type, Employee.name).all()
 
 
-@bp.route("/register")
-@login_required
-def register():
-    year, month = parse_month(request.args.get("month"))
+def _register_data(args):
+    year, month = parse_month(args.get("month"))
     start, _, _ = month_bounds(year, month)
     payments = _month_payments(year, month)
-    emp_type, q, mode = request.args.get("type", ""), request.args.get("q", "").strip(), request.args.get("mode", "")
+    emp_type, q, mode = args.get("type", ""), args.get("q", "").strip(), args.get("mode", "")
     if emp_type in ("Driver", "Worker"):
         payments = [p for p in payments if p.employee.emp_type == emp_type]
     if q:
@@ -173,9 +171,41 @@ def register():
     if q:
         emps = emps.filter(Employee.name.ilike(f"%{q}%"))
     totals["outstanding"] = sum((e.advance_outstanding() for e in emps.all()), Decimal("0"))
-    return render_template("salary/register.html", payments=payments, totals=totals,
-                           month_value=f"{year:04d}-{month:02d}", month_label=start.strftime("%B %Y"),
-                           emp_type=emp_type, q=q, mode=mode)
+    return dict(payments=payments, totals=totals, month_value=f"{year:04d}-{month:02d}",
+                month_label=start.strftime("%B %Y"), emp_type=emp_type, q=q, mode=mode)
+
+
+@bp.route("/register")
+@login_required
+def register():
+    return render_template("salary/register.html", **_register_data(request.args))
+
+
+@bp.route("/register.pdf")
+@login_required
+def register_pdf():
+    from ..report_pdf import build_report_pdf, money as m, pdf_response, report_meta
+    d = _register_data(request.args)
+    t = d["totals"]
+    flt = [f for f in (d["emp_type"] and f"Type: {d['emp_type']}", d["mode"] and f"Mode: {d['mode']}",
+                       d["q"] and f"Name: {d['q']}") if f]
+    rows = [[p.employee.name + f" ({p.employee.emp_type})", p.period_label, days(p.paid_days), m(p.earned), m(p.ot_amount),
+             m(p.da_amount), m(p.bonus), m(p.advance_deducted), m(p.other_deductions), m(p.net_paid), p.payment_mode,
+             p.paid_on.strftime("%d-%m-%Y") if p.paid_on else ""] for p in d["payments"]]
+    total = ["Total", "", "", m(t["earned"]), m(t["ot_amount"]), m(t["da_amount"]), m(t["bonus"]),
+             m(t["advance_deducted"]), m(t["other_deductions"]), m(t["net_paid"]), "", ""]
+    gross = t["earned"] + t["ot_amount"] + t["da_amount"] + t["bonus"]
+    pdf = build_report_pdf(**report_meta(), title="Salary register", period=d["month_label"], filters=flt,
+        tiles=[("Net salary paid", m(t["net_paid"]), f"{len(d['payments'])} salaries", True),
+               ("Gross earned", m(gross), None, False),
+               ("Advance recovered", m(t["advance_deducted"]), None, False),
+               ("Advances given this month", m(t["advances_given"]), None, False),
+               ("Outstanding now", m(t["outstanding"]), None, False)],
+        sections=[{"heading": "Salaries", "headers": ["Employee", "Period", "Days", "Earned", "OT", "DA", "Bonus",
+                   "Advance ded.", "Other ded.", "Net paid", "Mode", "Paid on"],
+                   "widths": [20, 15, 5, 9, 7, 7, 7, 9, 8, 9, 6, 8], "right": {2, 3, 4, 5, 6, 7, 8, 9},
+                   "rows": rows, "total": total if rows else None, "empty": "No salary saved for this month."}])
+    return pdf_response(pdf, f"salary_register_{d['month_value']}.pdf")
 
 
 @bp.route("/register.xlsx")
@@ -344,6 +374,52 @@ def report():
     d = _report_data(request.args)
     employees = Employee.query.order_by(Employee.name).all()
     return render_template("salary/report.html", employees=employees, **d)
+
+
+@bp.route("/report.pdf")
+@login_required
+def report_pdf():
+    from ..report_pdf import build_report_pdf, money as m, pdf_response, report_meta
+    d = _report_data(request.args)
+    t, rng = d["tot"], d["rng"]
+    flt = []
+    if d["emp_id"]:
+        e = db.session.get(Employee, d["emp_id"]); flt.append(f"Employee: {e.name if e else d['emp_id']}")
+    flt += [f for f in (d["emp_type"] and f"Type: {d['emp_type']}", d["mode"] and f"Mode: {d['mode']}",
+                        d["q"] and f"Name: {d['q']}") if f]
+    by_mode = " · ".join(f"{k}: {m(v)}" for k, v in sorted(t["by_mode"].items()))
+    rows = [[r["emp"].name, r["emp"].emp_type, ", ".join(r["months"]) or "—", m(r["gross"]) if r["gross"] else "",
+             m(r["recovered"]) if r["recovered"] else "", m(r["net"]) if r["net"] else "",
+             m(r["advances"]) if r["advances"] else "", m(r["cash_out"]), m(r["outstanding"]) if r["outstanding"] else ""]
+            for r in d["rows"]]
+    red = {i for i, r in enumerate(d["rows"]) if r["outstanding"] > 0}
+    pays = [[p.paid_on.strftime("%d %b %Y") if p.paid_on else "", p.employee.name, p.period_label, days(p.paid_days),
+             m(p.gross), m(p.advance_deducted), m(p.other_deductions), m(p.net_paid), p.payment_mode] for p in d["pays"]]
+    advs = [[a.date.strftime("%d %b %Y"), a.employee.name, a.employee.emp_type, m(a.amount), a.mode, a.reason or ""]
+            for a in d["advs"]]
+    pdf = build_report_pdf(**report_meta(), title="Salary & advances report", period=rng["label"], filters=flt,
+        tiles=[("Salary paid (net)", m(t["net"]), f"{t['salary_count']} payment{'s' if t['salary_count'] != 1 else ''}", True),
+               ("Advances given", m(t["advances"]), f"{t['adv_count']} entries", False),
+               ("Advance recovered", m(t["recovered"]), "from salaries", False),
+               ("Total cash paid out", m(t["cash_out"]), "salary + advances", False),
+               ("Outstanding now", m(t["outstanding"]), "advance still to recover", False)],
+        notes=["Salaries are counted by the date they were paid; advances by the date they were given."
+               + (f" Paid by mode — {by_mode}." if by_mode else ""),
+               "Rows tinted red still have an advance balance to recover."] if rows else None,
+        sections=[
+            {"heading": "By employee", "headers": ["Employee", "Type", "Salary for", "Gross", "Adv. recovered",
+             "Net salary", "Advances given", "Cash paid", "Outstanding"], "widths": [18, 7, 18, 9, 10, 10, 10, 10, 10],
+             "right": {3, 4, 5, 6, 7, 8}, "rows": rows, "red_rows": red,
+             "total": ["Total", "", "", m(t["gross"]), m(t["recovered"]), m(t["net"]), m(t["advances"]),
+                       m(t["cash_out"]), m(t["outstanding"])] if rows else None, "empty": "Nothing in this range."},
+            {"heading": "Salary payments", "headers": ["Paid on", "Employee", "Period", "Days", "Gross", "Adv. recovered",
+             "Other ded.", "Net paid", "Mode"], "widths": [10, 18, 17, 6, 10, 11, 9, 10, 7], "right": {3, 4, 5, 6, 7},
+             "rows": pays, "empty": "No salary paid in this range."},
+            {"heading": "Advances given", "headers": ["Date", "Employee", "Type", "Amount", "Mode", "Reason"],
+             "widths": [12, 22, 9, 11, 8, 38], "right": {3}, "rows": advs,
+             "total": ["Total", "", "", m(t["advances"]), "", ""] if advs else None,
+             "empty": "No advances in this range."}])
+    return pdf_response(pdf, f"salary_advances_{rng['start']}_{rng['end']}.pdf")
 
 
 @bp.route("/report.xlsx")
